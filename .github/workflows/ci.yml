@@ -1,0 +1,66 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  TOFU_VERSION: 1.8.5
+  TG_VERSION: 0.69.1
+  TERRAGRUNT_TFPATH: tofu
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+
+      - name: Install Terragrunt
+        run: |
+          curl -sSfL -o /usr/local/bin/terragrunt \
+            "https://github.com/gruntwork-io/terragrunt/releases/download/v${TG_VERSION}/terragrunt_linux_amd64"
+          chmod +x /usr/local/bin/terragrunt
+
+      - name: No hardcoded environment values
+        run: ./scripts/check-no-hardcoding.sh
+
+      - name: tofu fmt
+        run: tofu fmt -check -recursive
+
+      - name: terragrunt hclfmt
+        run: terragrunt hclfmt --terragrunt-check
+
+      - name: Validate modules
+        run: |
+          for m in modules/* bootstrap; do
+            echo "::group::$m"
+            tofu -chdir="$m" init -backend=false -input=false
+            tofu -chdir="$m" validate
+            echo "::endgroup::"
+          done
+
+      - name: Render every unit (catches YAML/HCL wiring errors)
+        run: |
+          for d in live/*/*/; do
+            (cd "$d" && terragrunt render-json --terragrunt-non-interactive --terragrunt-json-out /dev/null)
+            echo "rendered $d"
+          done
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: modules
+          framework: terraform
+          soft_fail: true

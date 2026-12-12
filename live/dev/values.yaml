@@ -1,0 +1,127 @@
+# =============================================================================
+# DEV environment — the ONLY file you edit to change this environment.
+# Every unit under live/dev/ reads from here; no values are hardcoded in HCL.
+# =============================================================================
+
+environment: dev
+name_prefix: acme
+project_id: acme-platform-dev
+region: us-central1
+
+labels:
+  environment: dev
+  managed-by: terragrunt
+  owner: platform-team
+  cost-center: platform
+
+versions:
+  terraform: ">= 1.6.0"
+
+state:
+  bucket: acme-platform-dev-tfstate
+  location: US
+  prefix: live
+
+# --- Network ------------------------------------------------------------------
+network:
+  name: vpc
+  routing_mode: REGIONAL
+  subnets:
+    gke-nodes:
+      region: us-central1
+      cidr: 10.10.0.0/20
+      secondary_ranges:
+        gke-pods: 10.20.0.0/16
+        gke-services: 10.30.0.0/20
+    workloads:
+      region: us-central1
+      cidr: 10.10.16.0/22
+  cloud_nat:
+    enabled: true
+    log_filter: ERRORS_ONLY
+  private_service_access:
+    enabled: true
+    address: 10.40.0.0
+    prefix_length: 20
+
+# --- GKE ----------------------------------------------------------------------
+gke:
+  cluster_name: gke
+  location: us-central1-a        # zonal in dev to save cost
+  release_channel: REGULAR
+  subnet: gke-nodes
+  pods_range_name: gke-pods
+  services_range_name: gke-services
+  master_ipv4_cidr_block: 172.16.0.0/28
+  enable_private_endpoint: false
+  deletion_protection: false
+  master_authorized_networks:
+    - cidr_block: 10.10.0.0/16
+      display_name: internal
+  node_pools:
+    general:
+      machine_type: e2-standard-4
+      min_node_count: 1
+      max_node_count: 3
+      disk_size_gb: 100
+      spot: true
+      labels:
+        pool: general
+
+# --- Cloud SQL ----------------------------------------------------------------
+cloudsql:
+  instance_name: pg
+  database_version: POSTGRES_16
+  tier: db-custom-2-7680
+  edition: ENTERPRISE
+  availability_type: ZONAL
+  disk_size_gb: 50
+  disk_autoresize: true
+  deletion_protection: false
+  databases:
+    - app
+  database_flags:
+    max_connections: "200"
+    log_min_duration_statement: "1000"
+    cloudsql.iam_authentication: "on"
+  backup:
+    enabled: true
+    start_time: "07:00"
+    point_in_time_recovery_enabled: false
+    retained_backups: 7
+    transaction_log_retention_days: 1
+  maintenance_window:
+    day: 7
+    hour: 8
+    update_track: canary
+
+# --- Privileged Access Manager -----------------------------------------------
+pam:
+  entitlements:
+    gke-admin-jit:
+      max_request_duration: 7200s
+      eligible_principals:
+        - group:platform-engineers@example.com
+      roles:
+        - role: roles/container.admin
+    cloudsql-admin-jit:
+      max_request_duration: 3600s
+      eligible_principals:
+        - group:platform-engineers@example.com
+      roles:
+        - role: roles/cloudsql.admin
+
+# --- Mock outputs (used by validate/plan before dependencies are applied) -----
+mock_outputs:
+  allowed_commands: [init, validate, plan, render-json]
+  network:
+    network_id: projects/acme-platform-dev/global/networks/acme-dev-vpc
+    network_name: acme-dev-vpc
+    network_self_link: https://www.googleapis.com/compute/v1/projects/acme-platform-dev/global/networks/acme-dev-vpc
+    psa_connection_id: mock-psa-connection
+    subnets:
+      gke-nodes:
+        id: projects/acme-platform-dev/regions/us-central1/subnetworks/acme-dev-gke-nodes
+        self_link: https://www.googleapis.com/compute/v1/projects/acme-platform-dev/regions/us-central1/subnetworks/acme-dev-gke-nodes
+        region: us-central1
+        cidr: 10.10.0.0/20
